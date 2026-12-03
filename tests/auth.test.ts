@@ -5,6 +5,24 @@ import { parseVideo, progressPercent, videoLink } from '../lib/learning-types.ts
 import { trustedOrigin, validateAuth } from '../lib/auth-validation.ts';
 import { validateProfile } from '../lib/profile-validation.ts';
 import { validRecoveryToken, validateNewPassword } from '../lib/recovery-validation.ts';
+import sharp from 'sharp';
+import { avatarLimit, encodeAvatar } from '../lib/avatar.ts';
+
+test('profile photos are decoded, reduced to WebP and rejected on invalid format or size', async () => {
+  const png = await sharp({ create: { width: 528, height: 480, channels: 3, background: '#5737b8' } })
+    .png().toBuffer();
+  const webp = await encodeAvatar(png, 'image/png');
+  assert.ok(webp);
+  const metadata = await sharp(webp).metadata();
+  assert.equal(metadata.format, 'webp');
+  assert.equal(metadata.width, 384);
+  assert.equal(metadata.height, 384);
+  assert.equal(metadata.exif, undefined);
+  assert.equal(await encodeAvatar(png, 'image/jpeg'), null);
+  assert.equal(await encodeAvatar(Buffer.from('<svg></svg>'), 'image/png'), null);
+  assert.equal(await encodeAvatar(png.subarray(0, 8), 'image/png'), null);
+  assert.equal(await encodeAvatar(Buffer.alloc(avatarLimit + 1), 'image/png'), null);
+});
 test('registration normalizes email and name, never accepts role fields', () => {
   const result=validateAuth('signup',{email:' Student@Example.COM ',name:'  Студент  ',password:'a'.repeat(12),is_admin:true});
   assert.deepEqual(result,{email:'student@example.com',name:'Студент',password:'a'.repeat(12),errors:{}});
