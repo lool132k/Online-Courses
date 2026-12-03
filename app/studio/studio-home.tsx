@@ -3,76 +3,49 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { CourseApiError, courseAction } from '../../lib/course-api-client';
-import type { StudioList } from '../../lib/learning-types';
-
-export const statusLabels: Record<string, string> = {
-  draft: 'Черновик', review: 'На проверке', published: 'Опубликован',
-  unpublished: 'Снят с публикации', archived: 'В архиве', blocked: 'Заблокирован', deleted: 'Удалён',
-};
+import { courseLogin } from '../../lib/course-routing';
+import { statusLabels, type StudioList } from '../../lib/learning-types';
 
 export function StudioHome() {
   const [studio, setStudio] = useState<StudioList | null>(null);
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(true);
-  const [signedOut, setSignedOut] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState(0);
 
-  async function load() {
-    setLoading(true);
-    try {
-      setStudio(await courseAction<StudioList>('studio', 'list'));
-      setMessage('');
-    } catch (error) {
-      setSignedOut(error instanceof CourseApiError && error.status === 401);
-      setMessage((error as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  }
-  useEffect(() => { void load(); }, []);
-
-  async function decide(id: string, reject: boolean, reason: string) {
-    setBusy(true);
-    try {
-      await courseAction('studio', reject ? 'reject_teacher' : 'approve_teacher', undefined, undefined, { id, reason });
-      await load();
-    } catch (error) {
-      setMessage((error as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
+  useEffect(() => {
+    const controller = new AbortController();
+    courseAction<StudioList>('studio', 'list', undefined, undefined, undefined, controller.signal).then(result => {
+      if (!controller.signal.aborted) setStudio(result);
+    }).catch(error => {
+      if (controller.signal.aborted) return;
+      setStatus(error instanceof CourseApiError ? error.status : 0);
+      setMessage(error.message);
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, []);
 
   return <section className="studio">
     <Link href="/account">← Личный кабинет</Link>
-    <h1>Курсы и модерация</h1>
+    <h1>Студия преподавателя</h1>
     {loading && <p role="status">Загружаем…</p>}
-    <p role="status" className="error">{message}</p>
-    {signedOut && <Link className="button" href="/auth">Войти</Link>}
+    {status === 401 ? <><p>Войдите, чтобы создать курс или открыть черновики.</p><Link className="button" href={courseLogin('/studio')}>Войти</Link></>
+      : status === 403 ? <><p>Чтобы создавать курсы, подайте заявку преподавателя в личном кабинете.</p><Link className="button" href="/account">Личный кабинет</Link></>
+        : message && <p role="alert" className="error">{message}</p>}
     {studio && <>
-      {studio.teacher && <Link className="button" href="/studio/new">Создать курс</Link>}
-      <section className="studio-section">
-        <h2>{studio.admin ? 'Курсы и очередь проверки' : 'Мои курсы'}</h2>
-        {studio.courses.length ? <ul className="studio-list">
-          {studio.courses.map(course => <li key={course.id}>
+      <div className="actions">
+        {studio.teacher && <Link className="button" href="/studio/new">Создать курс</Link>}
+        {studio.admin && <Link className="button secondary" href="/admin">Панель администратора</Link>}
+      </div>
+      {studio.teacher && <section className="studio-section">
+        <h2>Мои курсы</h2>
+        {studio.courses.some(course => course.owned) ? <ul className="studio-list">
+          {studio.courses.filter(course => course.owned).map(course => <li key={course.id}>
             <Link href={`/studio/${course.id}`}>{course.title}</Link>
             <span>{statusLabels[course.status]}</span>
           </li>)}
         </ul> : <p>Здесь пока нет курсов.</p>}
-      </section>
-      {studio.admin && <section className="studio-section">
-        <h2>Заявки преподавателей</h2>
-        {studio.requests.length ? studio.requests.map(item => <form className="studio-row" key={item.id} onSubmit={event => {
-          event.preventDefault();
-          const submitted = (event.nativeEvent as SubmitEvent).submitter;
-          const reject = submitted instanceof HTMLButtonElement && submitted.value === 'reject';
-          void decide(item.id, reject, String(new FormData(event.currentTarget).get('reason') ?? ''));
-        }}>
-          <strong>{item.name}</strong>
-          <label>Причина при отклонении<input name="reason" maxLength={1000}/></label>
-          <div className="actions"><button disabled={busy} value="approve">Одобрить</button>
-            <button className="secondary" value="reject" disabled={busy}>Отклонить</button></div>
-        </form>) : <p>Нет заявок на рассмотрении.</p>}
       </section>}
     </>}
   </section>;

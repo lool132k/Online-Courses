@@ -3,18 +3,18 @@
 import Link from 'next/link';
 import { useEffect, useState, type FormEvent } from 'react';
 import { courseAction } from '../../../lib/course-api-client';
-import { parseVideo, videoLink, type CourseDraft, type DraftLesson, type StudioCourse, type StudioList } from '../../../lib/learning-types';
-import { statusLabels } from '../studio-home';
+import { parseVideo, statusLabels, videoLink, type CourseDraft, type DraftLesson, type StudioCourse, type StudioList } from '../../../lib/learning-types';
+import type { CourseChoices } from '../../../lib/admin-types';
 import { LessonEditor } from './lesson-editor';
 import { CourseStats } from './course-stats';
 
-const levels = ['Начальный', 'Средний', 'Продвинутый'];
 const blankLesson = (): DraftLesson => ({ section: 'Введение', title: '', body: '', video: '', materials: [], quiz: [] });
-const blankDraft = (): CourseDraft => ({ title: '', description: '', category: '', level: levels[0], lessons: [blankLesson()] });
+const blankDraft = (): CourseDraft => ({ title: '', description: '', category: '', level: '', lessons: [blankLesson()] });
 
 export function StudioEditor({ id }: { id?: string }) {
   const [record, setRecord] = useState<StudioCourse | null>(null);
   const [draft, setDraft] = useState(blankDraft);
+  const [choices, setChoices] = useState<CourseChoices>({ categories: [], levels: [] });
   const [ready, setReady] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -23,9 +23,12 @@ export function StudioEditor({ id }: { id?: string }) {
   const [reason, setReason] = useState('');
 
   async function load() {
+    const options = await courseAction<CourseChoices>('studio', 'choices');
+    setChoices(options);
     if (!id) {
       const list = await courseAction<StudioList>('studio', 'list');
       if (!list.teacher) throw new Error('Для создания курса нужны права преподавателя.');
+      setDraft(previous => ({ ...previous, level: options.levels[0] ?? '' }));
     } else {
       const data = await courseAction<StudioCourse>('studio', 'get', id);
       setRecord(data);
@@ -74,11 +77,12 @@ export function StudioEditor({ id }: { id?: string }) {
     setMessage('');
     try {
       await courseAction('studio', action, id, undefined, { editedAt: record?.editedAt, reason });
-      if (record?.owned) {
+      if (action === 'delete_draft') window.location.assign('/studio');
+      else if (record?.owned) {
         await load();
         setReason('');
         setMessage(success);
-      } else window.location.assign('/studio');
+      } else window.location.assign('/admin?section=courses');
     } catch (error) {
       setMessage((error as Error).message);
     } finally {
@@ -90,20 +94,29 @@ export function StudioEditor({ id }: { id?: string }) {
     <h1>Редактор курса</h1><p role="status">{message || 'Загружаем редактор…'}</p></section>;
   const editable = !record || (record.owned && ['draft', 'unpublished'].includes(record.status));
   const disabled = busy || uploads > 0;
+  const missingChoices = !record && (!choices.categories.length || !choices.levels.length);
   return <section className="studio">
-    <Link href="/studio">← Курсы и модерация</Link>
+    {record?.admin && !record.owned ? <Link href="/admin?section=courses">← Курсы в панели администратора</Link>
+      : <Link href="/studio">← Студия преподавателя</Link>}
     <h1>{record ? draft.title : 'Новый курс'}</h1>
     {record && <p className="muted">{statusLabels[record.status]}</p>}
     {record?.reason && <p className="notice">Комментарий модератора: {record.reason}</p>}
     <p role="status">{message}</p>
+    {editable && missingChoices && <p className="notice">Для нового курса нужны действующая категория и уровень. Попросите администратора заполнить справочники.</p>}
     <form onSubmit={save}>
       <fieldset disabled={!editable || disabled} className="studio-fields">
         <label>Название<input required minLength={5} maxLength={120} value={draft.title} onChange={event => edit('title', event.target.value)}/></label>
         <label>Описание<textarea required minLength={50} maxLength={5000} rows={4} value={draft.description} onChange={event => edit('description', event.target.value)}/></label>
         <div className="studio-fields-row">
-          <label>Категория<input required minLength={2} maxLength={80} value={draft.category} onChange={event => edit('category', event.target.value)}/></label>
-          <label>Уровень<select value={draft.level} onChange={event => edit('level', event.target.value)}>
-            {levels.map(level => <option key={level}>{level}</option>)}
+          <label>Категория<select required value={draft.category} onChange={event => edit('category', event.target.value)}>
+            <option value="">Выберите категорию</option>
+            {draft.category && !choices.categories.includes(draft.category) && <option value={draft.category}>{draft.category} (из текущего курса)</option>}
+            {choices.categories.map(category => <option key={category}>{category}</option>)}
+          </select></label>
+          <label>Уровень<select required value={draft.level} onChange={event => edit('level', event.target.value)}>
+            <option value="">Выберите уровень</option>
+            {draft.level && !choices.levels.includes(draft.level) && <option value={draft.level}>{draft.level} (из текущего курса)</option>}
+            {choices.levels.map(level => <option key={level}>{level}</option>)}
           </select></label>
         </div>
       </fieldset>
@@ -124,7 +137,7 @@ export function StudioEditor({ id }: { id?: string }) {
       {editable && <div className="actions">
         {draft.lessons.length < 100 && <button type="button" className="secondary" disabled={disabled}
           onClick={() => edit('lessons', [...draft.lessons, blankLesson()])}>Добавить урок</button>}
-        <button disabled={disabled || Boolean(record && !dirty)}>Сохранить черновик</button>
+        <button disabled={disabled || missingChoices || Boolean(record && !dirty)}>Сохранить черновик</button>
       </div>}
     </form>
     {record?.owned && <section className="studio-section">
@@ -135,6 +148,11 @@ export function StudioEditor({ id }: { id?: string }) {
         {record.status === 'published' && <button className="secondary" disabled={busy} onClick={() => void transition('unpublish', 'Курс снят с публикации.')}>Снять с публикации</button>}
         {['draft', 'unpublished'].includes(record.status) && <button className="secondary" disabled={disabled || dirty} onClick={() => void transition('archive', 'Курс перенесён в архив.')}>Архивировать</button>}
         {record.status === 'archived' && <button className="secondary" disabled={busy} onClick={() => void transition('restore', 'Курс восстановлен.')}>Восстановить</button>}
+        {record.status === 'draft' && <button type="button" className="danger-button" disabled={disabled || dirty} onClick={() => {
+          if (window.confirm('Удалить черновик? В течение 30 дней администратор сможет восстановить курс.')) {
+            void transition('delete_draft', 'Черновик удалён.');
+          }
+        }}>Удалить черновик</button>}
         {record.status === 'published' && <Link className="button secondary" href={`/courses/${record.id}`}>Карточка в каталоге</Link>}
       </div>
     </section>}

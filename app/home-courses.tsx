@@ -7,6 +7,7 @@ import type { CatalogCourse } from '../lib/catalog';
 export function HomeCourses() {
   const [courses, setCourses] = useState<CatalogCourse[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -19,7 +20,7 @@ export function HomeCourses() {
         if (!response.ok) throw new Error('Каталог временно недоступен');
         const data: { courses: CatalogCourse[] } = await response.json();
         const beginnerFirst = data.courses.sort((left, right) => Number(right.level === 'Начальный') - Number(left.level === 'Начальный'));
-        if (!controller.signal.aborted) setCourses(beginnerFirst.slice(0, 4));
+        if (!controller.signal.aborted) setCourses(beginnerFirst);
       } catch {
         if (!controller.signal.aborted) setFailed(true);
       }
@@ -27,24 +28,33 @@ export function HomeCourses() {
 
     void load();
     return () => controller.abort();
-  }, []);
+  }, [retry]);
 
-  if (failed) return <p role="status">Не удалось загрузить список. Попробуй открыть каталог.</p>;
-  if (!courses) return <p role="status">Загружаем курсы…</p>;
+  if (failed) return <div className="home-courses-feedback">
+    <p role="status">Не удалось загрузить курсы.</p>
+    <button className="secondary" onClick={() => { setFailed(false); setRetry(value => value + 1); }}>Повторить</button>
+  </div>;
+  if (!courses) return <div className="home-courses-feedback"><p role="status">Загружаем курсы…</p></div>;
   if (!courses.length) return <p>Опубликованные курсы появятся здесь после модерации.</p>;
 
-  return <ul className="home-course-list">
-    {courses.map(course => <li key={course.id}>
-      <Link href={`/courses/${course.id}`} className="home-course">
-        <div className="home-course-cover" style={{ backgroundColor: course.color, color: course.ink }} aria-hidden="true">
-          {course.cover}
-        </div>
-        <div className="home-course-copy">
-          <p className="home-course-meta">{course.category} <span aria-hidden="true">·</span> {course.level}</p>
-          <h3>{course.title}</h3>
-          <p className="home-course-description">{course.description}</p>
-        </div>
-      </Link>
-    </li>)}
-  </ul>;
+  const categories = [...new Set(courses.map(course => course.category))].slice(0, 6);
+  return <>
+    <nav className="home-topics" aria-label="Направления обучения">
+      {categories.map(category => <Link key={category} href={{ pathname: '/courses', query: { category } }}>{category}</Link>)}
+    </nav>
+    <ul className="home-course-list">
+      {courses.slice(0, 4).map(course => <li key={course.id}>
+        <Link href={`/courses/${course.id}`} className="home-course">
+          <div className="home-course-cover" style={{ backgroundColor: course.color, color: course.ink }} aria-hidden="true">
+            {course.cover}
+          </div>
+          <div className="home-course-copy">
+            <p className="home-course-meta">{course.category} <span aria-hidden="true">·</span> {course.level}</p>
+            <h3>{course.title}</h3>
+            <p className="home-course-description">{course.description}</p>
+          </div>
+        </Link>
+      </li>)}
+    </ul>
+  </>;
 }

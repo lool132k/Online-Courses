@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { SecurityActions } from './security-actions';
 import { MyCourses } from './my-courses';
@@ -25,7 +26,14 @@ export function AccountDashboard({profile,name,nameError,message,busy,onNameChan
   const [section,setSection] = useState<Section>('personal');
   const role = profile.is_admin ? 'Администратор' : profile.is_teacher ? 'Преподаватель' : 'Студент';
   return <section className="account-page">
-    <div className="account-heading"><div><p className="eyebrow">ТВОЁ ПРОСТРАНСТВО</p><h1>Личный кабинет</h1><p className="muted">Управляй профилем и возвращайся к новым знаниям.</p></div><div className="actions">{(profile.is_teacher || profile.is_admin) && <a className="button secondary" href="/studio">Курсы и модерация</a>}<a className="button secondary" href="/courses">В каталог ↗</a></div></div>
+    <div className="account-heading">
+      <div><h1>Личный кабинет</h1><p className="muted">Управляй профилем и возвращайся к новым знаниям.</p></div>
+      <div className="actions">
+        {profile.is_admin && <Link className="button" href="/admin">Панель администратора</Link>}
+        {profile.is_teacher && <Link className="button secondary" href="/studio">Студия преподавателя</Link>}
+        <Link className="button secondary" href="/courses">В каталог ↗</Link>
+      </div>
+    </div>
     <div className="account-grid">
       <aside className="account-sidebar">
         <div className="account-identity"><span className="account-avatar" aria-hidden="true">{profile.name.trim().slice(0,1).toUpperCase()}</span><div><strong>{profile.name}</strong><span className="account-role">{role}</span></div></div>
@@ -37,7 +45,23 @@ export function AccountDashboard({profile,name,nameError,message,busy,onNameChan
         {section==='results' && <LearningResults/>}
         {section==='personal' && <section aria-labelledby="personal-title"><p className="eyebrow">ПРОФИЛЬ</p><h2 id="personal-title">Личные данные</h2><p className="muted">Так тебя будут видеть на BMBCourses.</p><form onSubmit={onSave}><label>Имя<input name="name" autoComplete="name" value={name} onChange={event=>onNameChange(event.target.value)} minLength={2} maxLength={80} required disabled={busy} aria-invalid={Boolean(nameError)} aria-describedby="profile-name-error"/><span className="error" id="profile-name-error">{nameError}</span></label><dl className="account-details"><div><dt>Email</dt><dd>{profile.email}<span className="verified-badge">Подтверждён</span></dd></div><div><dt>Права на платформе</dt><dd>{role}</dd></div></dl><button disabled={busy || name.trim()===profile.name}>{busy?'Сохраняем…':'Сохранить изменения'}</button></form></section>}
         {section==='security' && <section aria-labelledby="security-title"><p className="eyebrow">ЗАЩИТА АККАУНТА</p><h2 id="security-title">Безопасность</h2><p className="muted">Информация о входе и подтверждении твоего аккаунта.</p><dl className="account-details"><div><dt>Адрес для входа</dt><dd>{profile.email}</dd></div><div><dt>Подтверждение почты</dt><dd><span className="verified-badge">Email подтверждён</span></dd></div><div><dt>Способ входа</dt><dd>Email и пароль</dd></div></dl><div className="account-tip"><strong>Береги доступ к аккаунту</strong><p>Используй уникальный пароль и не передавай другим ссылки подтверждения. На чужом устройстве заверши сеанс в разделе «Выход».</p></div><SecurityActions/></section>}
-        {section==='teacher' && <section aria-labelledby="teacher-title"><p className="eyebrow">ДЕЛИСЬ ЗНАНИЯМИ</p><h2 id="teacher-title">Стать преподавателем</h2><p className="muted">Хочешь создавать свои курсы? Подай заявку — администратор рассмотрит её и откроет доступ преподавателя.</p><div className="account-tip"><strong>{profile.is_teacher?'Ты уже преподаватель':profile.request ? 'Твоя заявка' : 'Начни с заявки'}</strong><p>{profile.is_teacher?'Права преподавателя уже доступны в твоём аккаунте.':profile.request ? ({pending:'Заявка на рассмотрении. Повторно отправлять её не нужно.',approved:'Заявка одобрена.',rejected:'Заявка отклонена. Ты можешь подать новую заявку.'} as Record<string,string>)[profile.request.status] : 'Отправь заявку одним нажатием. До одобрения у тебя сохраняются права студента.'}</p>{profile.request?.reason && <p>Комментарий администратора: {profile.request.reason}</p>}</div><button disabled={busy || profile.is_teacher || profile.request?.status==='pending'} onClick={onTeacher}>{profile.is_teacher?'Доступ открыт':profile.request?.status==='pending'?'На рассмотрении':'Отправить заявку'}</button></section>}
+        {section==='teacher' && <section aria-labelledby="teacher-title">
+          <h2 id="teacher-title">Стать преподавателем</h2>
+          <p className="muted">Хочешь создавать свои курсы? Подай заявку на доступ к студии.</p>
+          <div className="account-tip">
+            <strong>{profile.is_teacher ? 'Доступ к студии открыт' : 'Статус доступа'}</strong>
+            <p>{profile.is_teacher ? 'Создавай курсы и отправляй их на модерацию.'
+              : profile.request?.status === 'pending' ? 'Заявка на рассмотрении.'
+              : profile.request?.status === 'rejected' ? 'Заявка отклонена. Ты можешь подать новую заявку.'
+              : profile.request?.status === 'approved' ? 'Сейчас у твоего аккаунта права студента. Ты можешь снова подать заявку.'
+              : 'После одобрения заявки в кабинете появится ссылка на студию.'}</p>
+            {profile.request?.reason && <p>Комментарий администратора: {profile.request.reason}</p>}
+          </div>
+          {profile.is_teacher ? <Link className="button" href="/studio">Открыть студию</Link>
+            : <button disabled={busy || profile.request?.status==='pending'} onClick={onTeacher}>
+              {profile.request?.status==='pending' ? 'На рассмотрении' : 'Отправить заявку'}
+            </button>}
+        </section>}
         {section==='logout' && <section aria-labelledby="logout-title"><p className="eyebrow">ТЕКУЩИЙ СЕАНС</p><h2 id="logout-title">Выйти из аккаунта</h2><p className="muted">Сеанс в этом браузере будет завершён. Чтобы снова открыть личный кабинет, потребуется войти.</p><div className="account-tip"><strong>{profile.email}</strong><p>Профиль и учебный прогресс сохранятся в аккаунте.</p></div><button className="danger-button" disabled={busy} onClick={onLogout}>{busy?'Выходим…':'Выйти из аккаунта'}</button></section>}
       </div>
     </div>

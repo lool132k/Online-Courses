@@ -12,6 +12,7 @@ export function studyHref(id: string, lesson?: number | null) {
 
 export function courseReturnPath(value: unknown) {
   if (typeof value !== 'string') return null;
+  if (value === '/admin' || value === '/studio') return value;
   const match = /^\/(courses|learn)\/[a-z0-9-]{1,64}(?:\?lesson=([0-9]{1,3}))?$/.exec(value);
   if (!match || (match[2] && (match[1] !== 'learn' || lessonPosition(match[2]) === null))) return null;
   return value;

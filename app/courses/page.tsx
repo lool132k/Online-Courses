@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { catalogHref, getCatalog, getCategories, levels, pageSize, parseCatalogFilters } from '../../lib/catalog';
+import { catalogHref, getCatalog, getCategories, getLevels, pageSize, parseCatalogFilters } from '../../lib/catalog';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,15 +8,16 @@ export default async function CatalogPage({ searchParams }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const filters = parseCatalogFilters(await searchParams);
-  const [{ courses, count }, categories] = await Promise.all([getCatalog(filters), getCategories()]);
+  const [{ courses, count }, categories, levels] = await Promise.all([getCatalog(filters), getCategories(), getLevels()]);
   const pages = Math.max(1, Math.ceil(count / pageSize));
   if (filters.page > pages) redirect(catalogHref({ ...filters, page: pages }));
   const categoryOptions = filters.category && !categories.includes(filters.category) ? [...categories, filters.category] : categories;
+  const levelOptions = filters.level && !levels.includes(filters.level) ? [...levels, filters.level] : levels;
 
   return <section className="catalog-page">
     <header className="catalog-intro">
       <h1>Каталог курсов</h1>
-      <p>Бесплатные курсы BMBCourses</p>
+      <p>Выбери тему и подходящий уровень. Все курсы бесплатны.</p>
     </header>
     <form action="/courses" className="catalog-filters">
       <label>Поиск<input name="q" type="search" maxLength={120} defaultValue={filters.q} placeholder="Название курса"/></label>
@@ -26,10 +27,14 @@ export default async function CatalogPage({ searchParams }: {
       </select></label>
       <label>Уровень<select name="level" defaultValue={filters.level}>
         <option value="">Все уровни</option>
-        {levels.map(level => <option key={level}>{level}</option>)}
+        {levelOptions.map(level => <option key={level}>{level}</option>)}
       </select></label>
       <button type="submit">Найти</button>
     </form>
+    {!!courses.length && <div className="catalog-result">
+      <p role="status">Найдено курсов: {count}</p>
+      {(filters.q || filters.category || filters.level) && <Link href="/courses">Сбросить фильтры</Link>}
+    </div>}
     {courses.length ? <ul className="course-grid">
       {courses.map(course => <li key={course.id} className="course-card">
         <div className="course-cover" style={{ backgroundColor: course.color, color: course.ink }} aria-hidden="true">{course.cover}</div>
