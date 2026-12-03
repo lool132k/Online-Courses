@@ -1,4 +1,5 @@
 import type { StudentResults } from './learning-types';
+import type { AdminAction, AdminResource, AdminQuery, ChoiceKind } from './admin-types';
 
 export class CourseApiError extends Error {
   constructor(message: string, public readonly status: number) {
@@ -21,7 +22,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 export function courseAction<T>(
   area: 'learning' | 'studio', action: string, course?: string, lesson?: number, data?: object, signal?: AbortSignal,
 ) {
-  if (['mine', 'list', 'get', 'course', 'lesson'].includes(action)) {
+  if (['mine', 'list', 'get', 'course', 'lesson', 'choices'].includes(action)) {
     const query = new URLSearchParams({ action });
     if (course) query.set('course', course);
     if (lesson) query.set('lesson', String(lesson));
@@ -41,4 +42,25 @@ export function uploadMaterial<T>(file: File) {
 }
 export function getStudentResults(page: number, signal: AbortSignal) {
   return request<StudentResults>(`/api/learning/results?page=${page}`, { signal });
+}
+
+export function getAdminData<T>(resource: AdminResource, query: AdminQuery, signal?: AbortSignal) {
+  const params = new URLSearchParams({ action: resource, ...query });
+  return request<T>(`/api/admin?${params}`, { signal });
+}
+
+export function applyAdminAction(action: AdminAction, id: string, reason: string, teacherId?: string) {
+  return postAdmin({ action, id, reason, teacherId });
+}
+
+export function createAdminChoice(kind: ChoiceKind, name: string) {
+  return postAdmin({ action: 'create_choice', kind, name });
+}
+
+function postAdmin(input: object) {
+  return request<{ ok: boolean }>('/api/admin', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
 }

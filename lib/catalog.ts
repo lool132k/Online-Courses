@@ -1,7 +1,6 @@
 import { publicSupabase } from './public-supabase';
 import { courseIdPattern } from './course-routing';
 
-export const levels = ['Начальный', 'Средний', 'Продвинутый'] as const;
 export const pageSize = 12;
 
 export type ProgramLesson = { position: number; title: string; section: string; hasQuiz: boolean };
@@ -18,11 +17,10 @@ export function parseCatalogFilters(params: Record<string, string | string[] | u
     const value = params[key];
     return typeof value === 'string' ? value.trim().slice(0, max) : '';
   };
-  const level = read('level', 20);
   const page = read('page', 8);
   return {
     q: read('q', 120), category: read('category', 80),
-    level: levels.find(item => item === level) ?? '',
+    level: read('level', 80),
     page: /^[1-9]\d*$/.test(page) ? Number(page) : 1,
   };
 }
@@ -53,6 +51,12 @@ export async function getCourse(id: string) {
 
 export async function getCategories() {
   const { data, error } = await publicSupabase().rpc('course_categories');
+  if (error) throw error;
+  return (data ?? []) as string[];
+}
+
+export async function getLevels() {
+  const { data, error } = await publicSupabase().rpc('course_levels');
   if (error) throw error;
   return (data ?? []) as string[];
 }

@@ -15,7 +15,7 @@ export default function Home() {
         <h1 id="home-title">Бесплатные курсы <span>в своём темпе</span></h1>
         <p>Выбирай интересную тему, изучай уроки и проверяй себя в квизах. Продолжай с того же места на любом устройстве.</p>
         <div className="actions">
-          <Link className="button" href="/courses">Выбрать курс</Link>
+          <Link className="button" href="/courses">Выбрать курс <span aria-hidden="true">↗</span></Link>
           <Link className="button home-secondary" href="/auth?mode=signup">Создать аккаунт</Link>
         </div>
       </div>
@@ -42,6 +42,14 @@ export default function Home() {
           <p>{description}</p>
         </li>)}
       </ol>
+    </section>
+
+    <section className="marketing-section home-authors" aria-labelledby="home-authors-title">
+      <div>
+        <h2 id="home-authors-title">Создай свой курс</h2>
+        <p>Добавь уроки, материалы и квизы в студии. После модерации курс появится в каталоге.</p>
+      </div>
+      <Link className="button home-author-link" href="/studio">Студия преподавателя <span aria-hidden="true">↗</span></Link>
     </section>
   </div>;
 }

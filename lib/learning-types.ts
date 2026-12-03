@@ -48,6 +48,10 @@ export type StudioList = {
   courses: { id: string; status: string; owned: boolean; title: string }[];
   requests: { id: string; name: string }[];
 };
+export const statusLabels: Record<string, string> = {
+  draft: 'Черновик', review: 'На проверке', published: 'Опубликован',
+  unpublished: 'Снят с публикации', archived: 'В архиве', blocked: 'Заблокирован', deleted: 'Удалён',
+};
 
 export function progressPercent(completed: number, total: number) {
   return completed === total ? 100 : Math.min(99, Math.round(100 * completed / total));

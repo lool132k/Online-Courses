@@ -20,7 +20,7 @@ declare
   course_id text;
   material_path text := teacher::text || '/' || gen_random_uuid()::text || '.txt';
   draft jsonb := jsonb_build_object(
-    'title','QA Learning Course','category','QA Test','level','Начальный',
+    'title','QA Learning Course','category','Дизайн','level','Начальный',
     'description','A sufficiently long explanation of the learning scenario and its checks.',
     'lessons',jsonb_build_array(jsonb_build_object(
       'title','First lesson','section','Basics','body','Private first version','video','youtube:abcdefghijk',
@@ -81,11 +81,11 @@ begin
   reset role;
 
   set local role anon;
-  result := public.course_catalog('learning','QA Test','Начальный',1);
+  result := public.course_catalog('learning','Дизайн','Начальный',1);
   assert result->>'count'='1', format('Catalog result: %s',result);
   assert result#>>'{courses,0,program,0,title}'='First lesson';
   assert not (result#>'{courses,0,program,0}' ?| array['body','materials','quiz']);
-  assert jsonb_array_length(public.course_catalog('learning','QA Test','Начальный',2)->'courses')=0;
+  assert jsonb_array_length(public.course_catalog('learning','Дизайн','Начальный',2)->'courses')=0;
   reset role;
 
   perform pg_temp.learning_identity(student,student_session);
