@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { SecurityActions } from './security-actions';
 import { MyCourses } from './my-courses';
 import { LearningResults } from './learning-results';
+import { ProfilePhoto, useProfilePhoto } from './profile-photo';
 
 export type Profile = { email: string; name: string; is_teacher: boolean; is_admin: boolean; request: null | { status: string; reason: string | null } };
 type Section = 'courses' | 'results' | 'personal' | 'security' | 'teacher' | 'logout';
@@ -24,6 +25,7 @@ const sections: { id: Section; title: string; description: string; icon: string 
 
 export function AccountDashboard({profile,name,nameError,message,busy,onNameChange,onSave,onTeacher,onLogout}: Props) {
   const [section,setSection] = useState<Section>('personal');
+  const { photo, refreshPhoto } = useProfilePhoto();
   const role = profile.is_admin ? 'Администратор' : profile.is_teacher ? 'Преподаватель' : 'Студент';
   return <section className="account-page">
     <div className="account-heading">
@@ -36,14 +38,34 @@ export function AccountDashboard({profile,name,nameError,message,busy,onNameChan
     </div>
     <div className="account-grid">
       <aside className="account-sidebar">
-        <div className="account-identity"><span className="account-avatar" aria-hidden="true">{profile.name.trim().slice(0,1).toUpperCase()}</span><div><strong>{profile.name}</strong><span className="account-role">{role}</span></div></div>
+        <div className="account-identity">
+          <span className="account-avatar" aria-hidden="true">
+            {photo ? <img src={photo} alt="" width={46} height={46}/> : profile.name.trim().slice(0,1).toUpperCase()}
+          </span>
+          <div><strong>{profile.name}</strong><span className="account-role">{role}</span></div>
+        </div>
         <nav className="account-menu" aria-label="Разделы личного кабинета">{sections.map(item=><button key={item.id} type="button" aria-pressed={section===item.id} aria-controls="account-content" disabled={busy} className={`account-menu-item ${section===item.id?'is-active':''} ${item.id==='logout'?'account-menu-exit':''}`} onClick={()=>setSection(item.id)}><span className="account-menu-icon" aria-hidden="true">{item.icon}</span><span><strong>{item.title}</strong><small>{item.description}</small></span></button>)}</nav>
       </aside>
       <div className="account-content" id="account-content">
         <p role="status" aria-live="polite" className="account-feedback">{message}</p>
         {section==='courses' && <MyCourses/>}
         {section==='results' && <LearningResults/>}
-        {section==='personal' && <section aria-labelledby="personal-title"><p className="eyebrow">ПРОФИЛЬ</p><h2 id="personal-title">Личные данные</h2><p className="muted">Так тебя будут видеть на BMBCourses.</p><form onSubmit={onSave}><label>Имя<input name="name" autoComplete="name" value={name} onChange={event=>onNameChange(event.target.value)} minLength={2} maxLength={80} required disabled={busy} aria-invalid={Boolean(nameError)} aria-describedby="profile-name-error"/><span className="error" id="profile-name-error">{nameError}</span></label><dl className="account-details"><div><dt>Email</dt><dd>{profile.email}<span className="verified-badge">Подтверждён</span></dd></div><div><dt>Права на платформе</dt><dd>{role}</dd></div></dl><button disabled={busy || name.trim()===profile.name}>{busy?'Сохраняем…':'Сохранить изменения'}</button></form></section>}
+        {section==='personal' && <section aria-labelledby="personal-title">
+          <h2 id="personal-title">Личные данные</h2>
+          <form onSubmit={onSave}>
+            <label>Имя
+              <input name="name" autoComplete="name" value={name} onChange={event=>onNameChange(event.target.value)}
+                minLength={2} maxLength={80} required disabled={busy} aria-invalid={Boolean(nameError)} aria-describedby="profile-name-error"/>
+              <span className="error" id="profile-name-error">{nameError}</span>
+            </label>
+            <dl className="account-details">
+              <div><dt>Email</dt><dd>{profile.email}<span className="verified-badge">Подтверждён</span></dd></div>
+              <div><dt>Права на платформе</dt><dd>{role}</dd></div>
+            </dl>
+            <button disabled={busy || name.trim()===profile.name}>{busy?'Сохраняем…':'Сохранить изменения'}</button>
+          </form>
+          <ProfilePhoto src={photo} onChange={refreshPhoto}/>
+        </section>}
         {section==='security' && <section aria-labelledby="security-title"><p className="eyebrow">ЗАЩИТА АККАУНТА</p><h2 id="security-title">Безопасность</h2><p className="muted">Информация о входе и подтверждении твоего аккаунта.</p><dl className="account-details"><div><dt>Адрес для входа</dt><dd>{profile.email}</dd></div><div><dt>Подтверждение почты</dt><dd><span className="verified-badge">Email подтверждён</span></dd></div><div><dt>Способ входа</dt><dd>Email и пароль</dd></div></dl><div className="account-tip"><strong>Береги доступ к аккаунту</strong><p>Используй уникальный пароль и не передавай другим ссылки подтверждения. На чужом устройстве заверши сеанс в разделе «Выход».</p></div><SecurityActions/></section>}
         {section==='teacher' && <section aria-labelledby="teacher-title">
           <h2 id="teacher-title">Стать преподавателем</h2>

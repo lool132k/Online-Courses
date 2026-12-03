@@ -22,6 +22,8 @@
 
 Если Supabase Cron включён, миграция зарегистрирует `bmbcourses-expire-quizzes` и `bmbcourses-prune-audit`. Если Cron включили после применения миграции, добавить задания через [Supabase Cron](https://supabase.com/docs/guides/cron/quickstart) с командами `select private.expire_quiz_attempts()` раз в минуту и `select private.prune_admin_audit()` раз в час. Проверить последние запуски на странице Jobs.
 
+Перед выпуском загрузки фото профиля применить `202612040004_profile_avatars.sql`. Политики закрытого хранилища проверяются через `tests/profile-avatars.sql` на отдельной базе. Ручной сценарий в кабинете — загрузить, заменить и удалить фото. Проверить, что после выхода фото недоступно.
+
 ## Переход с версии от 20 ноября
 
 1. В Supabase применить по порядку `202611240001_learning.sql`, `202611240002_course_studio.sql`, `202611260001_learning_results.sql` и `202611260002_python_quiz.sql`.
