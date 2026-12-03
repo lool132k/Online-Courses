@@ -10,7 +10,10 @@ async function avatarStorage() {
   if (!session) return null;
   const { data: active, error } = await session.client.rpc('session_is_active');
   if (error) throw error;
-  return active ? { bucket: session.client.storage.from('profile-avatars'), path: `${session.user.id}/avatar.webp` } : null;
+  return active ? {
+    client: session.client, bucket: session.client.storage.from('profile-avatars'), userId: session.user.id,
+    legacyPath: `${session.user.id}/avatar.webp`,
+  } : null;
 }
 
 async function readUpload(request: NextRequest, contentType: string) {
@@ -46,7 +49,12 @@ export async function GET() {
   try {
     const storage = await avatarStorage();
     if (!storage) return courseError('unauthorized');
-    const { data, error } = await storage.bucket.download(storage.path);
+    const profile = await storage.client.from('profiles').select('avatar_path').eq('id', storage.userId).maybeSingle();
+    if (profile.error) throw profile.error;
+    if (!profile.data) return courseError('unauthorized');
+    const path = profile.data.avatar_path ?? storage.legacyPath;
+    if (!path) return new Response(null, { status: 404, headers: privateHeaders });
+    const { data, error } = await storage.bucket.download(path);
     if (error) {
       if (error.message.startsWith('Object not found') || ('statusCode' in error && Number(error.statusCode) === 404)) {
         return new Response(null, { status: 404, headers: privateHeaders });
@@ -81,8 +89,16 @@ export async function POST(request: NextRequest) {
     if (!file.size || file.size > avatarLimit) return courseReply({ message: 'Выберите фото размером до 2 МБ.' }, 413);
     const image = await encodeAvatar(Buffer.from(await file.arrayBuffer()), file.type);
     if (!image) return courseReply({ message: 'Не удалось прочитать фото. Выберите JPEG, PNG или WebP.' }, 400);
-    const { error } = await storage.bucket.upload(storage.path, image, { contentType: 'image/webp', cacheControl: '0', upsert: true });
-    if (error) throw error;
+    const path = `${storage.userId}/${crypto.randomUUID()}.webp`;
+    const saved = await storage.bucket.upload(path, image, { contentType: 'image/webp', cacheControl: '0' });
+    if (saved.error) throw saved.error;
+    const changed = await storage.client.rpc('set_profile_avatar', { p_path: path });
+    if (changed.error) {
+      // Storage policy protects the current file if the database committed before the response was lost.
+      await storage.bucket.remove([path]);
+      throw changed.error;
+    }
+    if (changed.data && changed.data !== path) await storage.bucket.remove([changed.data]);
     return courseReply({ message: 'Фото профиля сохранено.' }, 201);
   } catch {
     return courseReply({ message: 'Не удалось сохранить фото. Попробуйте ещё раз.' }, 503);
@@ -94,8 +110,12 @@ export async function DELETE(request: NextRequest) {
   try {
     const storage = await avatarStorage();
     if (!storage) return courseError('unauthorized');
-    const { error } = await storage.bucket.remove([storage.path]);
-    if (error) throw error;
+    const changed = await storage.client.rpc('set_profile_avatar', { p_path: null });
+    if (changed.error) throw changed.error;
+    if (changed.data) {
+      const { error } = await storage.bucket.remove([changed.data]);
+      if (error) throw error;
+    }
     return courseReply({ message: 'Фото удалено.' });
   } catch {
     return courseReply({ message: 'Не удалось удалить фото. Попробуйте ещё раз.' }, 503);
