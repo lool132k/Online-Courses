@@ -31,6 +31,7 @@ declare
   attempt jsonb;
   expires jsonb;
   revision_version text;
+  edited_draft jsonb;
 begin
   insert into auth.users(id,email,raw_user_meta_data,email_confirmed_at)
   select id,id::text||'@example.invalid',jsonb_build_object('name',name),now()
@@ -168,14 +169,26 @@ begin
   assert public.learning_action('enroll',course_id)->>'error'='unavailable';
   assert public.course_studio('unpublish',course_id)->>'ok'='true';
   result := public.course_studio('get',course_id);
-  draft := jsonb_set(draft,'{lessons,0,body}','"New lesson content"'::jsonb);
-  assert public.course_studio('save',course_id,draft || jsonb_build_object('editedAt',result->>'editedAt'))->>'ok'='true';
+  edited_draft := jsonb_set(jsonb_set(draft,'{lessons,0,body}','"New lesson content"'),'{lessons,0,materials}','[]');
+  assert public.course_studio('save',course_id,edited_draft || jsonb_build_object('editedAt',result->>'editedAt'))->>'ok'='true';
+  result := public.course_studio('get',course_id);
+  assert result#>>'{removedMaterials,0,material,path}'=material_path;
+  assert (result#>>'{removedMaterials,0,restoreUntil}')::timestamptz between now()+interval '29 days' and now()+interval '31 days';
+  assert not has_table_privilege(current_user,'private.removed_course_materials','select');
+  assert not has_function_privilege(current_user,'private.course_studio_with_roles(text,text,jsonb)','execute');
+  assert public.course_studio('save',course_id,jsonb_set(edited_draft,'{lessons,1,materials}',draft#>'{lessons,0,materials}')
+    || jsonb_build_object('editedAt',result->>'editedAt'))->>'ok'='true';
+  result := public.course_studio('get',course_id);
+  assert result->'removedMaterials'='[]'::jsonb;
+  assert result#>>'{draft,lessons,1,materials,0,path}'=material_path;
+  assert public.course_studio('save',course_id,edited_draft || jsonb_build_object('editedAt',result->>'editedAt'))->>'ok'='true';
   result := public.course_studio('get',course_id);
   assert public.course_studio('submit',course_id,jsonb_build_object('editedAt',result->>'editedAt'))->>'ok'='true';
   reset role;
 
   perform pg_temp.learning_identity(admin,admin_session);
   set local role authenticated;
+  assert not (public.course_studio('get',course_id) ? 'removedMaterials');
   assert public.course_studio('publish',course_id)->>'ok'='true';
   reset role;
 
@@ -183,15 +196,29 @@ begin
   set local role authenticated;
   assert public.learning_action('enroll',course_id)->>'ok'='true';
   assert public.learning_action('lesson',course_id,1)->>'body'='New lesson content';
+  assert public.learning_action('lesson',course_id,1)->'materials'='[]'::jsonb;
+  assert not exists(select 1 from storage.objects where name=material_path);
   reset role;
 
   perform pg_temp.learning_identity(student,student_session);
   set local role authenticated;
   assert public.learning_action('lesson',course_id,1)->>'body'='Private first version';
+  assert public.learning_action('lesson',course_id,1)#>>'{materials,0,path}'=material_path;
+  assert exists(select 1 from storage.objects where name=material_path);
   reset role;
   perform pg_temp.learning_identity(admin,admin_session);
   set local role authenticated;
   assert public.course_studio('unpublish',course_id)->>'ok'='true';
+  reset role;
+  update private.removed_course_materials r set restore_until=now()-interval '1 second'
+    where r.path=material_path;
+  perform pg_temp.learning_identity(teacher,teacher_session);
+  set local role authenticated;
+  result := public.course_studio('get',course_id);
+  assert result->'removedMaterials'='[]'::jsonb;
+  assert public.course_studio('save',course_id,draft || jsonb_build_object('editedAt',result->>'editedAt'))
+    ->>'error'='material_restore_expired';
+  assert public.course_studio('get',course_id)->>'editedAt'=result->>'editedAt';
   reset role;
   perform pg_temp.learning_identity(student,student_session);
   set local role authenticated;

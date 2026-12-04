@@ -71,6 +71,14 @@
 .studio-row, .editor-lesson, .editor-question { margin: 0 0 16px; }
 .editor-lesson li button { margin-left: 8px; padding: 5px 10px; }
 .editor-lesson h3 { margin-top: 22px; }
+.studio-trash { border: 1px solid var(--line); border-radius: 14px; margin: 0 0 16px; padding: 14px 20px; }
+.studio-trash summary { cursor: pointer; font-weight: 700; }
+.studio-trash-list { display: grid; gap: 12px; list-style: none; margin: 0; padding: 0; }
+.studio-trash-item { border-top: 1px solid var(--line); display: grid; gap: 10px; overflow-wrap: anywhere; padding-top: 12px; }
+.studio-trash-item p { margin: 4px 0 0; }
+.studio-trash-actions { align-items: end; display: flex; flex-wrap: wrap; gap: 10px; }
+.studio-trash-actions label { flex: 1 1 230px; margin: 0; min-width: 0; }
+.studio-trash-actions select { text-overflow: ellipsis; }
 .studio textarea:disabled, .studio input:disabled, .studio select:disabled { opacity: 1; }
 .studio legend { font-weight: 700; }
 @media (max-width: 840px) {

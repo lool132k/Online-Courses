@@ -6,6 +6,7 @@ import { courseAction } from '../../../lib/course-api-client';
 import { parseVideo, statusLabels, videoLink, type CourseDraft, type DraftLesson, type StudioCourse, type StudioList } from '../../../lib/learning-types';
 import type { CourseChoices } from '../../../lib/admin-types';
 import { LessonEditor } from './lesson-editor';
+import { MaterialTrash } from './material-trash';
 import { CourseStats } from './course-stats';
 
 const blankLesson = (): DraftLesson => ({ section: 'Введение', title: '', body: '', video: '', materials: [], quiz: [] });
@@ -95,6 +96,7 @@ export function StudioEditor({ id }: { id?: string }) {
   const editable = !record || (record.owned && ['draft', 'unpublished'].includes(record.status));
   const disabled = busy || uploads > 0;
   const missingChoices = !record && (!choices.categories.length || !choices.levels.length);
+  const savedMaterials = new Set(record?.draft.lessons.flatMap(lesson => lesson.materials.map(material => material.path)));
   return <section className="studio">
     {record?.admin && !record.owned ? <Link href="/admin?section=courses">← Курсы в панели администратора</Link>
       : <Link href="/studio">← Студия преподавателя</Link>}
@@ -123,6 +125,7 @@ export function StudioEditor({ id }: { id?: string }) {
       <h2>Уроки</h2>
       {draft.lessons.map((lesson, index) => <LessonEditor key={index} lesson={lesson} index={index} readonly={!editable || disabled}
         canUp={index > 0 && !disabled} canDown={index < draft.lessons.length - 1 && !disabled} canRemove={draft.lessons.length > 1 && !disabled} course={id}
+        savedMaterials={savedMaterials}
         onChange={value => {
           setDirty(true);
           setDraft(previous => ({ ...previous, lessons: previous.lessons.map((item, position) => position === index ? value : item) }));
@@ -134,6 +137,13 @@ export function StudioEditor({ id }: { id?: string }) {
         }}
         onRemove={() => edit('lessons', draft.lessons.filter((_, position) => position !== index))}
         onUploading={status => setUploads(value => value + (status ? 1 : -1))}/>)}
+      {editable && record?.removedMaterials && <MaterialTrash entries={record.removedMaterials} lessons={draft.lessons}
+        disabled={disabled} onRestore={(index, material) => {
+          edit('lessons', draft.lessons.map((lesson, position) => position === index
+            ? { ...lesson, materials: [...lesson.materials, material] }
+            : lesson));
+          setMessage(`Файл «${material.name}» возвращён в урок. Сохраните черновик.`);
+        }}/>}
       {editable && <div className="actions">
         {draft.lessons.length < 100 && <button type="button" className="secondary" disabled={disabled}
           onClick={() => edit('lessons', [...draft.lessons, blankLesson()])}>Добавить урок</button>}
