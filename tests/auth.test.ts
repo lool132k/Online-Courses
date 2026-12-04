@@ -7,6 +7,22 @@ import { validateProfile } from '../lib/profile-validation.ts';
 import { validRecoveryToken, validateNewPassword } from '../lib/recovery-validation.ts';
 import sharp from 'sharp';
 import { avatarLimit, encodeAvatar } from '../lib/avatar.ts';
+import { readUploadForm } from '../lib/upload-form.ts';
+
+test('multipart uploads respect the actual body limit without a Content-Length header', async () => {
+  const body = new FormData();
+  body.set('file', new File(['Useful attachment'], 'guide.txt', { type: 'text/plain' }));
+  const request = new Request('https://courses.example/upload', { method: 'POST', body });
+  const contentType = request.headers.get('Content-Type')!;
+  const bytes = (await request.clone().arrayBuffer()).byteLength;
+  assert.equal(request.headers.get('content-length'), null);
+  assert.deepEqual(await readUploadForm(request.clone(), contentType, bytes - 1), { error: 'size' });
+  const result = await readUploadForm(request, contentType, bytes);
+  const file = result.form?.get('file');
+  assert.ok(file instanceof File);
+  assert.equal(file.name, 'guide.txt');
+  assert.equal(await file.text(), 'Useful attachment');
+});
 
 test('profile photos are decoded, reduced to WebP and rejected on invalid format or size', async () => {
   const png = await sharp({ create: { width: 528, height: 480, channels: 3, background: '#5737b8' } })

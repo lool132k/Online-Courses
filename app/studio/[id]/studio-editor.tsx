@@ -9,8 +9,13 @@ import { LessonEditor } from './lesson-editor';
 import { MaterialTrash } from './material-trash';
 import { CourseStats } from './course-stats';
 
-const blankLesson = (): DraftLesson => ({ section: 'Введение', title: '', body: '', video: '', materials: [], quiz: [] });
-const blankDraft = (): CourseDraft => ({ title: '', description: '', category: '', level: '', lessons: [blankLesson()] });
+type EditorLesson = DraftLesson & { editorId: string };
+type EditorDraft = Omit<CourseDraft, 'lessons'> & { lessons: EditorLesson[] };
+
+const blankLesson = (): EditorLesson => ({
+  editorId: crypto.randomUUID(), section: 'Введение', title: '', body: '', video: '', materials: [], quiz: [],
+});
+const blankDraft = (): EditorDraft => ({ title: '', description: '', category: '', level: '', lessons: [blankLesson()] });
 
 export function StudioEditor({ id }: { id?: string }) {
   const [record, setRecord] = useState<StudioCourse | null>(null);
@@ -20,6 +25,7 @@ export function StudioEditor({ id }: { id?: string }) {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [uploads, setUploads] = useState(0);
+  const [failedUploads, setFailedUploads] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState('');
   const [reason, setReason] = useState('');
 
@@ -33,8 +39,11 @@ export function StudioEditor({ id }: { id?: string }) {
     } else {
       const data = await courseAction<StudioCourse>('studio', 'get', id);
       setRecord(data);
-      setDraft({ ...data.draft, lessons: data.draft.lessons.map(lesson => ({ ...lesson, video: videoLink(lesson.video) })) });
+      setDraft({ ...data.draft, lessons: data.draft.lessons.map(lesson => ({
+        ...lesson, editorId: crypto.randomUUID(), video: videoLink(lesson.video),
+      })) });
     }
+    setFailedUploads(new Set());
     setDirty(false);
     setReady(true);
   }
@@ -42,13 +51,24 @@ export function StudioEditor({ id }: { id?: string }) {
     void load().catch(error => setMessage(error.message));
   }, [id]);
 
-  function edit<K extends keyof CourseDraft>(field: K, value: CourseDraft[K]) {
+  function edit<K extends keyof EditorDraft>(field: K, value: EditorDraft[K]) {
     setDirty(true);
     setDraft(previous => ({ ...previous, [field]: value }));
   }
 
+  function markFailedUpload(editorId: string, failed: boolean) {
+    setFailedUploads(previous => {
+      if (previous.has(editorId) === failed) return previous;
+      const next = new Set(previous);
+      if (failed) next.add(editorId);
+      else next.delete(editorId);
+      return next;
+    });
+  }
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || uploads > 0 || failedUploads.size > 0) return;
     for (const [index, lesson] of draft.lessons.entries()) {
       if (parseVideo(lesson.video) === null) {
         setMessage(`Урок ${index + 1}: укажите корректную HTTPS-ссылку YouTube или Vimeo.`);
@@ -59,7 +79,11 @@ export function StudioEditor({ id }: { id?: string }) {
         return;
       }
     }
-    const payload = { ...draft, lessons: draft.lessons.map(lesson => ({ ...lesson, video: parseVideo(lesson.video) ?? '' })), editedAt: record?.editedAt };
+    const payload = {
+      ...draft, editedAt: record?.editedAt, lessons: draft.lessons.map(({ editorId, ...lesson }) => ({
+        ...lesson, video: parseVideo(lesson.video) ?? '',
+      })),
+    };
     setBusy(true);
     setMessage('');
     try {
@@ -123,20 +147,26 @@ export function StudioEditor({ id }: { id?: string }) {
         </div>
       </fieldset>
       <h2>Уроки</h2>
-      {draft.lessons.map((lesson, index) => <LessonEditor key={index} lesson={lesson} index={index} readonly={!editable || disabled}
+      {draft.lessons.map((lesson, index) => <LessonEditor key={lesson.editorId} lesson={lesson} index={index} readonly={!editable || disabled}
         canUp={index > 0 && !disabled} canDown={index < draft.lessons.length - 1 && !disabled} canRemove={draft.lessons.length > 1 && !disabled} course={id}
         savedMaterials={savedMaterials}
         onChange={value => {
           setDirty(true);
-          setDraft(previous => ({ ...previous, lessons: previous.lessons.map((item, position) => position === index ? value : item) }));
+          setDraft(previous => ({ ...previous, lessons: previous.lessons.map(item => item.editorId === lesson.editorId
+            ? { ...value, editorId: item.editorId }
+            : item) }));
         }}
         onMove={offset => {
           const lessons = [...draft.lessons];
           [lessons[index], lessons[index + offset]] = [lessons[index + offset], lessons[index]];
           edit('lessons', lessons);
         }}
-        onRemove={() => edit('lessons', draft.lessons.filter((_, position) => position !== index))}
-        onUploading={status => setUploads(value => value + (status ? 1 : -1))}/>)}
+        onRemove={() => {
+          markFailedUpload(lesson.editorId, false);
+          edit('lessons', draft.lessons.filter(item => item.editorId !== lesson.editorId));
+        }}
+        onUploading={status => setUploads(value => value + (status ? 1 : -1))}
+        onUploadError={failed => markFailedUpload(lesson.editorId, failed)}/>)}
       {editable && record?.removedMaterials && <MaterialTrash entries={record.removedMaterials} lessons={draft.lessons}
         disabled={disabled} onRestore={(index, material) => {
           edit('lessons', draft.lessons.map((lesson, position) => position === index
@@ -144,21 +174,22 @@ export function StudioEditor({ id }: { id?: string }) {
             : lesson));
           setMessage(`Файл «${material.name}» возвращён в урок. Сохраните черновик.`);
         }}/>}
+      {editable && failedUploads.size > 0 && <p className="notice">Повторите или уберите незавершённые загрузки, чтобы сохранить курс.</p>}
       {editable && <div className="actions">
         {draft.lessons.length < 100 && <button type="button" className="secondary" disabled={disabled}
           onClick={() => edit('lessons', [...draft.lessons, blankLesson()])}>Добавить урок</button>}
-        <button disabled={disabled || missingChoices || Boolean(record && !dirty)}>Сохранить черновик</button>
+        <button disabled={disabled || failedUploads.size > 0 || missingChoices || Boolean(record && !dirty)}>Сохранить черновик</button>
       </div>}
     </form>
     {record?.owned && <section className="studio-section">
       <h2>Публикация</h2>
       <div className="actions">
-        {editable && <button disabled={disabled || dirty} onClick={() => void transition('submit', 'Курс отправлен на проверку.')}>Отправить на проверку</button>}
+        {editable && <button disabled={disabled || dirty || failedUploads.size > 0} onClick={() => void transition('submit', 'Курс отправлен на проверку.')}>Отправить на проверку</button>}
         {record.status === 'review' && <button className="secondary" disabled={busy} onClick={() => void transition('withdraw', 'Курс возвращён в черновики.')}>Отозвать с проверки</button>}
         {record.status === 'published' && <button className="secondary" disabled={busy} onClick={() => void transition('unpublish', 'Курс снят с публикации.')}>Снять с публикации</button>}
-        {['draft', 'unpublished'].includes(record.status) && <button className="secondary" disabled={disabled || dirty} onClick={() => void transition('archive', 'Курс перенесён в архив.')}>Архивировать</button>}
+        {['draft', 'unpublished'].includes(record.status) && <button className="secondary" disabled={disabled || dirty || failedUploads.size > 0} onClick={() => void transition('archive', 'Курс перенесён в архив.')}>Архивировать</button>}
         {record.status === 'archived' && <button className="secondary" disabled={busy} onClick={() => void transition('restore', 'Курс восстановлен.')}>Восстановить</button>}
-        {record.status === 'draft' && <button type="button" className="danger-button" disabled={disabled || dirty} onClick={() => {
+        {record.status === 'draft' && <button type="button" className="danger-button" disabled={disabled || dirty || failedUploads.size > 0} onClick={() => {
           if (window.confirm('Удалить черновик? В течение 30 дней администратор сможет восстановить курс.')) {
             void transition('delete_draft', 'Черновик удалён.');
           }

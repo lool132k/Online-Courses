@@ -1,38 +1,60 @@
 'use client';
 
 import { useState } from 'react';
-import { uploadMaterial } from '../../../lib/course-api-client';
-import type { DraftLesson, Material, QuizQuestion } from '../../../lib/learning-types';
+import { CourseApiError, uploadMaterial } from '../../../lib/course-api-client';
+import type { DraftLesson, QuizQuestion } from '../../../lib/learning-types';
+
+type UploadState =
+  | { status: 'uploading'; file: File; progress: number | null }
+  | { status: 'error'; file: File; id: string; message: string; retry: boolean }
+  | { status: 'ready' };
+
+const megabyte = 1024 * 1024;
+const sizeFormat = new Intl.NumberFormat('ru', { maximumFractionDigits: 1 });
+function fileSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} Б`;
+  if (bytes < megabyte) return `${sizeFormat.format(bytes / 1024)} КБ`;
+  return `${sizeFormat.format(bytes / megabyte)} МБ`;
+}
 
 export function LessonEditor({ lesson, index, readonly, canUp, canDown, canRemove, course, savedMaterials,
-  onChange, onMove, onRemove, onUploading }: {
+  onChange, onMove, onRemove, onUploading, onUploadError }: {
   lesson: DraftLesson; index: number; readonly: boolean; canUp: boolean; canDown: boolean; canRemove: boolean;
   course?: string; savedMaterials: ReadonlySet<string>; onChange: (value: DraftLesson) => void; onMove: (offset: number) => void;
-  onRemove: () => void; onUploading: (busy: boolean) => void;
+  onRemove: () => void; onUploading: (busy: boolean) => void; onUploadError: (failed: boolean) => void;
 }) {
-  const [uploading, setUploading] = useState(false);
-  const [uploadMessage, setUploadMessage] = useState('');
+  const [upload, setUpload] = useState<UploadState | null>(null);
+  const uploading = upload?.status === 'uploading';
   const update = (field: keyof DraftLesson, value: DraftLesson[keyof DraftLesson]) => onChange({ ...lesson, [field]: value });
   const setQuestion = (position: number, question: QuizQuestion) => update('quiz', lesson.quiz.map((old, i) => i === position ? question : old));
 
-  async function attach(file: File) {
-    const size = lesson.materials.reduce((total, item) => total + item.size, 0) + file.size;
-    if (size > 100 * 1024 * 1024) {
-      setUploadMessage('Лимит материалов одного урока — 100 МБ.');
+  async function attach(file: File, id = crypto.randomUUID()) {
+    const size = lesson.materials.reduce((total, item) => total + item.size, file.size);
+    if (!file.size || file.size > 20 * megabyte || size > 100 * megabyte || lesson.materials.length >= 10) {
+      const message = !file.size || file.size > 20 * megabyte
+        ? 'Выберите файл размером от 1 байта до 20 МБ.'
+        : 'В уроке можно хранить до 10 файлов общим размером до 100 МБ.';
+      setUpload({ status: 'error', file, id, message, retry: false });
+      onUploadError(true);
       return;
     }
-    setUploading(true);
+    onUploadError(false);
+    setUpload({ status: 'uploading', file, progress: null });
     onUploading(true);
-    setUploadMessage('Загружаем файл…');
     try {
-      const material = await uploadMaterial<Material>(file);
-      update('materials', [...lesson.materials, material]);
-      setUploadMessage('Файл загружен.');
+      const material = await uploadMaterial(file, id, progress => setUpload(current =>
+        current?.status === 'uploading' ? { ...current, progress } : current));
+      if (!lesson.materials.some(item => item.path === material.path)) update('materials', [...lesson.materials, material]);
+      setUpload({ status: 'ready' });
     } catch (error) {
-      setUploadMessage((error as Error).message);
+      const status = error instanceof CourseApiError ? error.status : 0;
+      setUpload({
+        status: 'error', file, id, message: error instanceof Error ? error.message : 'Не удалось сохранить файл.',
+        retry: status === 0 || status === 408 || status === 429 || status >= 500,
+      });
+      onUploadError(true);
     } finally {
       onUploading(false);
-      setUploading(false);
     }
   }
 
@@ -51,9 +73,9 @@ export function LessonEditor({ lesson, index, readonly, canUp, canDown, canRemov
     <section>
       <h3>Материалы</h3>
       {lesson.materials.length > 0 && <ul>{lesson.materials.map(item => <li key={item.path}>
-        {course && savedMaterials.has(item.path)
+        <span>{course && savedMaterials.has(item.path)
           ? <a href={`/api/studio/material?${new URLSearchParams({ course, path: item.path })}`}>{item.name}</a>
-          : item.name}
+          : item.name}</span> <small className="muted">{fileSize(item.size)}</small>
         {!readonly && <button type="button" className="secondary" onClick={() => update('materials', lesson.materials.filter(other => other.path !== item.path))}>Убрать</button>}
       </li>)}</ul>}
       {!readonly && lesson.materials.length < 10 && <label>Прикрепить материал · до 20 МБ
@@ -63,7 +85,20 @@ export function LessonEditor({ lesson, index, readonly, canUp, canDown, canRemov
           if (file) void attach(file);
         }}/>
       </label>}
-      <p role="status">{uploadMessage}</p>
+      {uploading && <div className="material-upload">
+        <p><strong>{upload.file.name}</strong> <small className="muted">{fileSize(upload.file.size)}</small></p>
+        <progress aria-label="Ход загрузки файла" max={100} value={upload.progress ?? undefined}/>
+        <p role="status">{upload.progress === 100 ? 'Файл передан. Проверяем и сохраняем…' : 'Загружаем файл…'}</p>
+      </div>}
+      {upload?.status === 'error' && <div className="material-upload">
+        <p><strong>{upload.file.name}</strong> <small className="muted">{fileSize(upload.file.size)}</small></p>
+        <p role="alert">{upload.message}</p>
+        {!readonly && <div className="actions">
+          {upload.retry && <button type="button" className="secondary" onClick={() => void attach(upload.file, upload.id)}>Повторить загрузку</button>}
+          <button type="button" className="secondary" onClick={() => { setUpload(null); onUploadError(false); }}>Убрать из загрузки</button>
+        </div>}
+      </div>}
+      {upload?.status === 'ready' && <p role="status">Файл добавлен. Сохраните черновик.</p>}
     </section>
     <section>
       <h3>Квиз к уроку</h3>

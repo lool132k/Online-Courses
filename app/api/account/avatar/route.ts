@@ -1,6 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { avatarLimit, encodeAvatar } from '../../../../lib/avatar';
 import { courseError, courseReply, courseSession, privateHeaders, validCourseOrigin } from '../../../../lib/course-api';
+import { readUploadForm } from '../../../../lib/upload-form';
 
 export const runtime = 'nodejs';
 const requestLimit = avatarLimit + 16384;
@@ -14,35 +15,6 @@ async function avatarStorage() {
     client: session.client, bucket: session.client.storage.from('profile-avatars'), userId: session.user.id,
     legacyPath: `${session.user.id}/avatar.webp`,
   } : null;
-}
-
-async function readUpload(request: NextRequest, contentType: string) {
-  const reader = request.body?.getReader();
-  if (!reader) return { error: 'invalid' } as const;
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  try {
-    for (let part = await reader.read(); !part.done; part = await reader.read()) {
-      length += part.value.byteLength;
-      if (length > requestLimit) {
-        await reader.cancel().catch(() => undefined);
-        return { error: 'size' } as const;
-      }
-      chunks.push(part.value);
-    }
-    const bytes = new Uint8Array(length);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    const form = await new Response(bytes, { headers: { 'Content-Type': contentType } }).formData();
-    return { form };
-  } catch {
-    return { error: 'invalid' } as const;
-  } finally {
-    reader.releaseLock();
-  }
 }
 
 export async function GET() {
@@ -81,7 +53,7 @@ export async function POST(request: NextRequest) {
   try {
     const storage = await avatarStorage();
     if (!storage) return courseError('unauthorized');
-    const upload = await readUpload(request, type);
+    const upload = await readUploadForm(request, type, requestLimit);
     if (upload.error === 'size') return courseReply({ message: 'Максимальный размер фото — 2 МБ.' }, 413);
     if (!upload.form) return courseError('invalid');
     const file = upload.form.get('avatar');
