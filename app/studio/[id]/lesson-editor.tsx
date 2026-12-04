@@ -4,10 +4,10 @@ import { useState } from 'react';
 import { uploadMaterial } from '../../../lib/course-api-client';
 import type { DraftLesson, Material, QuizQuestion } from '../../../lib/learning-types';
 
-export function LessonEditor({ lesson, index, readonly, canUp, canDown, canRemove, course,
+export function LessonEditor({ lesson, index, readonly, canUp, canDown, canRemove, course, savedMaterials,
   onChange, onMove, onRemove, onUploading }: {
   lesson: DraftLesson; index: number; readonly: boolean; canUp: boolean; canDown: boolean; canRemove: boolean;
-  course?: string; onChange: (value: DraftLesson) => void; onMove: (offset: number) => void;
+  course?: string; savedMaterials: ReadonlySet<string>; onChange: (value: DraftLesson) => void; onMove: (offset: number) => void;
   onRemove: () => void; onUploading: (busy: boolean) => void;
 }) {
   const [uploading, setUploading] = useState(false);
@@ -51,7 +51,9 @@ export function LessonEditor({ lesson, index, readonly, canUp, canDown, canRemov
     <section>
       <h3>Материалы</h3>
       {lesson.materials.length > 0 && <ul>{lesson.materials.map(item => <li key={item.path}>
-        {course ? <a href={`/api/studio/material?${new URLSearchParams({ course, path: item.path })}`}>{item.name}</a> : item.name}
+        {course && savedMaterials.has(item.path)
+          ? <a href={`/api/studio/material?${new URLSearchParams({ course, path: item.path })}`}>{item.name}</a>
+          : item.name}
         {!readonly && <button type="button" className="secondary" onClick={() => update('materials', lesson.materials.filter(other => other.path !== item.path))}>Убрать</button>}
       </li>)}</ul>}
       {!readonly && lesson.materials.length < 10 && <label>Прикрепить материал · до 20 МБ

@@ -1,6 +1,7 @@
 import type { ProgramLesson } from './catalog';
 
 export type Material = { name: string; path: string; size: number };
+export type RemovedMaterial = { material: Material; restoreUntil: string };
 export type QuizQuestion = { prompt: string; options: string[]; weight: number; correct: number[] };
 export type DraftLesson = { title: string; section: string; body: string; video: string; materials: Material[]; quiz: QuizQuestion[] };
 export type CourseDraft = { title: string; description: string; category: string; level: string; lessons: DraftLesson[] };
@@ -41,7 +42,10 @@ export type LearningLesson = Omit<DraftLesson, 'quiz'> & {
   passed: boolean;
   attempts: Attempt[];
 };
-export type StudioCourse = { id: string; status: string; draft: CourseDraft; editedAt: string; reason: string | null; owned: boolean; admin: boolean };
+export type StudioCourse = {
+  id: string; status: string; draft: CourseDraft; editedAt: string; reason: string | null;
+  owned: boolean; admin: boolean; removedMaterials?: RemovedMaterial[];
+};
 export type StudioList = {
   teacher: boolean;
   admin: boolean;
