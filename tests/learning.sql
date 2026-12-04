@@ -32,6 +32,13 @@ declare
   expires jsonb;
   revision_version text;
   edited_draft jsonb;
+  orphan_path text := teacher::text || '/' || gen_random_uuid()::text || '.txt';
+  fresh_path text := teacher::text || '/' || gen_random_uuid()::text || '.txt';
+  restorable_path text := teacher::text || '/' || gen_random_uuid()::text || '.txt';
+  retired_path text := teacher::text || '/' || gen_random_uuid()::text || '.txt';
+  archived_path text := teacher::text || '/' || gen_random_uuid()::text || '.txt';
+  archived_id text;
+  purge_paths text[];
 begin
   insert into auth.users(id,email,raw_user_meta_data,email_confirmed_at)
   select id,id::text||'@example.invalid',jsonb_build_object('name',name),now()
@@ -245,6 +252,38 @@ begin
   assert result#>>'{attempts,0,courseTitle}'='QA Learning Course';
   assert result#>>'{attempts,0,lessonTitle}'='First lesson' and (result->>'averageScore')::numeric=100;
   reset role;
+
+  insert into storage.objects(bucket_id,name,metadata,created_at)
+  select 'course-materials',fixture.path,'{"size":128}',now()-fixture.age
+  from (values (orphan_path,interval '25 hours'),(fresh_path,interval '23 hours'),(restorable_path,interval '60 days'),
+    (retired_path,interval '60 days'),(archived_path,interval '60 days')) fixture(path,age);
+  insert into private.removed_course_materials(course_id,path,material,restore_until)
+  values (course_id,restorable_path,jsonb_build_object('name','restorable.txt','path',restorable_path,'size',128),now()+interval '1 day'),
+    (course_id,retired_path,jsonb_build_object('name','retired.txt','path',retired_path,'size',128),now()-interval '1 day');
+  perform pg_temp.learning_identity(teacher,teacher_session);
+  set local role authenticated;
+  result := public.course_studio('create',null,jsonb_set(draft,'{lessons,0,materials,0,path}',to_jsonb(archived_path)));
+  assert result ? 'id';
+  archived_id := result->>'id';
+  assert public.course_studio('archive',archived_id)->>'ok'='true';
+  assert not has_function_privilege(current_user,'public.claim_course_material_purges(text)','execute');
+  reset role;
+
+  purge_paths := private.claim_course_material_purges();
+  assert orphan_path=any(purge_paths) and retired_path=any(purge_paths);
+  assert not (fresh_path=any(purge_paths) or restorable_path=any(purge_paths)
+    or archived_path=any(purge_paths) or material_path=any(purge_paths));
+  assert not orphan_path=any(private.claim_course_material_purges());
+  assert exists(select 1 from storage.objects where name=orphan_path);
+
+  perform pg_temp.learning_identity(teacher,teacher_session);
+  set local role authenticated;
+  assert not private.can_upload_material(orphan_path);
+  assert public.course_studio('create',null,jsonb_set(draft,'{lessons,0,materials,0,path}',to_jsonb(orphan_path)))
+    ->>'error'='material_restore_expired';
+  reset role;
+  update private.course_material_purges set claimed_at=now()-interval '16 minutes' where path=orphan_path;
+  assert orphan_path=any(private.claim_course_material_purges());
 
   insert into public.courses(id,title,category,level,author,description,cover,color,ink,status,published_at)
   select 'qa-page-'||i,'QA page '||i,'QA Pagination','Начальный','QA','Fixture','QA','#ffffff','#000000','published',now()

@@ -28,6 +28,33 @@
 
 `202612040005_starter_course_quizzes.sql` добавляет квизы в первые уроки исходных курсов по дизайну, маркетингу и аналитике. Записи студентов продолжают использовать закреплённые версии.
 
+## Хранение материалов уроков
+
+Применить `202612040007_course_material_trash.sql` и `202612040008_course_material_maintenance.sql`. Первый скрипт добавляет корзину, второй защищает черновики и сохранённые версии во время очистки. В `tests/learning.sql` проверяются восстановление, истечение срока и отбор объектов для очистки.
+
+Физическую очистку выполняет Edge Function `course-material-cleanup` через Storage API. Развернуть функцию из `supabase/functions/course-material-cleanup/index.js` с `verify_jwt=false`. Она проверяет собственный токен из Vault через RPC, доступную только сервисной роли. Ключ Storage остаётся в окружении Edge Function.
+
+На хостинге включить Supabase Cron, Vault и расширение `http` в схеме `extensions`, затем применить `202612040009_dispatch_material_cleanup.sql`. В SQL Editor проекта создать один токен, если его ещё нет, и зарегистрировать часовой запуск. Подставить URL проекта Supabase в команду.
+
+```sql
+do $$
+begin
+  if not exists (select 1 from vault.secrets where name='bmbcourses_material_cleanup_token') then
+    perform vault.create_secret(
+      replace(gen_random_uuid()::text||gen_random_uuid()::text,'-',''),
+      'bmbcourses_material_cleanup_token'
+    );
+  end if;
+  perform cron.schedule(
+    'bmbcourses-cleanup-materials','41 * * * *',
+    format('select private.request_course_material_cleanup(%L)','https://YOUR-PROJECT-REF.supabase.co')
+  );
+end;
+$$;
+```
+
+Для проверки вызвать `private.request_course_material_cleanup` с URL проекта. Успешный запуск возвращает код 200. Если запрос завершился с ошибкой, следующий запуск повторит удаление зарезервированных объектов. [Supabase Cron](https://supabase.com/docs/guides/cron/quickstart)
+
 ## Переход с версии от 20 ноября
 
 1. В Supabase применить по порядку `202611240001_learning.sql`, `202611240002_course_studio.sql`, `202611260001_learning_results.sql` и `202611260002_python_quiz.sql`.
