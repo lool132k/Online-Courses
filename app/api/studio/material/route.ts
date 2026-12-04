@@ -1,8 +1,13 @@
+import { createHash } from 'node:crypto';
 import { type NextRequest, NextResponse } from 'next/server';
 import { courseError, courseReply, courseSession, privateHeaders, validCourseId, validCourseOrigin } from '../../../../lib/course-api';
 import type { CourseDraft } from '../../../../lib/learning-types';
+import { readUploadForm } from '../../../../lib/upload-form';
 
+export const runtime = 'nodejs';
 const maxFileSize = 20 * 1024 * 1024;
+const requestLimit = maxFileSize + 65536;
+const uploadIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const formats: Record<string, { mime: string; check: (bytes: Buffer) => boolean }> = {
   pdf: { mime: 'application/pdf', check: data => data.subarray(0, 5).toString() === '%PDF-' },
   docx: { mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', check: data => zip(data) && data.includes('word/document.xml') },
@@ -18,6 +23,11 @@ const formats: Record<string, { mime: string; check: (bytes: Buffer) => boolean 
 
 function jpeg(data: Buffer) { return data.subarray(0, 3).toString('hex') === 'ffd8ff'; }
 function zip(data: Buffer) { return ['504b0304', '504b0506'].includes(data.subarray(0, 4).toString('hex')); }
+
+function uploadKey(uploadId: string, bytes: Buffer) {
+  const key = createHash('sha256').update(uploadId).update(bytes).digest('hex');
+  return `${key.slice(0, 8)}-${key.slice(8, 12)}-${key.slice(12, 16)}-${key.slice(16, 20)}-${key.slice(20, 32)}`;
+}
 
 export async function GET(request: NextRequest) {
   const course = request.nextUrl.searchParams.get('course');
@@ -41,7 +51,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   if (!validCourseOrigin(request)) return courseError('forbidden');
-  if (Number(request.headers.get('content-length')) > maxFileSize + 65536) {
+  const type = request.headers.get('content-type');
+  if (!type || !/^multipart\/form-data\s*;/i.test(type)) return courseError('invalid');
+  if (Number(request.headers.get('content-length')) > requestLimit) {
     return courseReply({ message: 'Файл должен быть не больше 20 МБ.' }, 413);
   }
   try {
@@ -50,10 +62,15 @@ export async function POST(request: NextRequest) {
     const { data: profile, error: profileError } = await session.client.from('profiles').select('is_teacher').eq('id', session.user.id).maybeSingle();
     if (profileError) throw profileError;
     if (!profile?.is_teacher) return courseError('forbidden');
-    let data: FormData;
-    try { data = await request.formData(); } catch { return courseError('invalid'); }
-    const file = data.get('file');
-    if (!(file instanceof File) || data.getAll('file').length !== 1) return courseError('invalid');
+    const upload = await readUploadForm(request, type, requestLimit);
+    if (upload.error === 'size') return courseReply({ message: 'Файл должен быть не больше 20 МБ.' }, 413);
+    if (!upload.form) return courseError('invalid');
+    const file = upload.form.get('file');
+    const uploadId = upload.form.get('uploadId');
+    if (!(file instanceof File) || upload.form.getAll('file').length !== 1
+      || (uploadId !== null && (typeof uploadId !== 'string' || !uploadIdPattern.test(uploadId) || upload.form.getAll('uploadId').length !== 1))) {
+      return courseError('invalid');
+    }
     if (!file.size || file.size > maxFileSize) return courseReply({ message: 'Размер файла должен быть от 1 байта до 20 МБ.' }, 413);
     const name = file.name.normalize('NFC').replace(/[\x00-\x1F\x7F/\\]/g, '_');
     const extension = name.split('.').at(-1)?.toLowerCase() ?? '';
@@ -66,9 +83,15 @@ export async function POST(request: NextRequest) {
       && !(extension === 'zip' && file.type === 'application/x-zip-compressed'))) {
       return courseReply({ message: 'Содержимое файла не соответствует расширению.' }, 400);
     }
-    const path = `${session.user.id}/${crypto.randomUUID()}.${extension}`;
-    const { error } = await session.client.storage.from('course-materials').upload(path, bytes, { contentType: format.mime });
-    if (error) throw error;
+    const path = `${session.user.id}/${uploadId ? uploadKey(uploadId, bytes) : crypto.randomUUID()}.${extension}`;
+    const bucket = session.client.storage.from('course-materials');
+    const { error } = await bucket.upload(path, bytes, { contentType: format.mime });
+    if (error) {
+      if (!uploadId) throw error;
+      // The upload can finish even if the previous response was lost.
+      const { data: existing } = await bucket.info(path);
+      if (existing?.size !== file.size || existing.contentType !== format.mime) throw error;
+    }
     return courseReply({ name, path, size: file.size }, 201);
   } catch {
     return courseError('service');
